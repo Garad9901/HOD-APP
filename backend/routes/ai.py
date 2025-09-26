@@ -1,55 +1,42 @@
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 from typing import List
-try:
-    import tensorflow as tf
-    import numpy as np
-except ImportError:
-    tf = None
-    np = None
 from ..database import get_db
-from ..models import QuizAttempt, User
+from ..models import User
 from ..utils import get_current_user
+from ..ai_engine.adaptive import adaptive_question_selector, fetch_user_attempts, fetch_questions
+from ..ai_engine.plagiarism import semantic_similarity
+from ..ai_engine.insights import generate_feedback
 
 router = APIRouter()
 
-# Simple AI model for adaptive learning (placeholder)
-def get_adaptive_recommendations(user_id: int, db: Session):
-    # This is a placeholder - in real implementation, use ML models
-    attempts = db.query(QuizAttempt).filter(QuizAttempt.user_id == user_id).all()
-    if not attempts:
-        return {"recommendation": "Start with basic quizzes"}
-    
-    avg_score = np.mean([a.score for a in attempts])
-    if avg_score > 80:
-        return {"recommendation": "Try advanced topics"}
-    elif avg_score > 50:
-        return {"recommendation": "Practice more intermediate quizzes"}
-    else:
-        return {"recommendation": "Focus on basic concepts"}
-
-@router.get("/recommendations", response_model=dict)
-async def get_recommendations(current_user: dict = Depends(get_current_user), db: Session = Depends(get_db)):
+@router.get("/quiz/adaptive")
+async def get_adaptive_quiz(current_user: dict = Depends(get_current_user), db: Session = Depends(get_db)):
     user = db.query(User).filter(User.email == current_user["email"]).first()
     if not user:
         raise HTTPException(status_code=404, detail="User not found")
     
-    recommendations = get_adaptive_recommendations(user.id, db)
-    return recommendations
+    user_history = fetch_user_attempts(user.id, db)
+    question_bank = fetch_questions(db)
+    selected = adaptive_question_selector(user_history, question_bank)
+    return {"questions": selected}
 
-@router.post("/plagiarism-check", response_model=dict)
-async def check_plagiarism(text: str, current_user: dict = Depends(get_current_user)):
-    # Placeholder for plagiarism detection
-    # In real implementation, use NLP models to compare with known sources
-    if len(text) < 100:
-        return {"plagiarism_score": 0.1, "message": "Text too short for accurate check"}
+@router.post("/plagiarism/check")
+async def check_plagiarism(submissions: List[str], current_user: dict = Depends(get_current_user)):
+    sims = []
+    for i in range(len(submissions)):
+        for j in range(i+1, len(submissions)):
+            score = semantic_similarity(submissions[i], submissions[j])
+            if score > 0.8:
+                sims.append({"pair": (i, j), "score": score})
+    return {"plagiarism": sims}
+
+@router.get("/insights")
+async def get_insights(current_user: dict = Depends(get_current_user), db: Session = Depends(get_db)):
+    user = db.query(User).filter(User.email == current_user["email"]).first()
+    if not user:
+        raise HTTPException(status_code=404, detail="User not found")
     
-    # Simple heuristic: check for repeated phrases
-    words = text.split()
-    unique_words = set(words)
-    plagiarism_score = 1 - (len(unique_words) / len(words)) if words else 0
-    
-    return {
-        "plagiarism_score": min(plagiarism_score, 1.0),
-        "message": "High score indicates potential plagiarism"
-    }
+    user_history = fetch_user_attempts(user.id, db)
+    feedback = generate_feedback(user_history)
+    return feedback

@@ -4,7 +4,7 @@ import os
 
 class Settings(BaseSettings):
     # Database
-    database_url: str = Field(default="postgresql://user:password@localhost/dbname")
+    database_url: str = Field(default="sqlite:///./database.db")
 
     # Firebase
     firebase_credentials_path: str = Field(default="firebase-credentials.json")
